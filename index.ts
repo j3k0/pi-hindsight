@@ -628,12 +628,38 @@ async function fetchWithRateLimitRetry(
   throw new Error("unreachable");
 }
 
+/**
+ * FOV-3468: one Hindsight document per low-level run instead of appending every
+ * turn to a per-session document (Hindsight re-cuts and re-extracts the last
+ * chunk on each append). Keyed on the session leaf at agent_end, i.e. the last
+ * entry the run persisted: a retry, compaction retry, queued message or settle
+ * continuation is a new run under the same user entry, and its agent_end
+ * carries only its own messages, so each run needs its own document.
+ * A run that persisted nothing leaves the leaf where it was; reusing it would
+ * replace the previous run's document, so that case is skipped.
+ */
+export function retainDocumentId(
+  sessionId: string,
+  leafId: string | null | undefined,
+  runStartLeaf: string | null | undefined,
+  lastRetainedLeaf: string | null | undefined,
+  now: number = Date.now(),
+): { id?: string; skip?: string; fallback?: boolean } {
+  if (!leafId) return { id: `turn-${sessionId}-t${now}`, fallback: true };
+  if (leafId === runStartLeaf || leafId === lastRetainedLeaf) {
+    return { skip: `leaf ${leafId} did not move` };
+  }
+  return { id: `turn-${sessionId}-${leafId}` };
+}
+
 export default function hindsightExtension(pi: ExtensionAPI) {
   let recallDone = false;
   let recallAttempts = 0;
   let retainSuccessCount = 0;
   let retainEligibleCount = 0;
   let currentPrompt = "";
+  let runStartLeaf: string | null | undefined;
+  let lastRetainedLeaf: string | null | undefined;
 
   // Track user input for fallback
   pi.on("input", async (event: any) => {
@@ -641,8 +667,15 @@ export default function hindsightExtension(pi: ExtensionAPI) {
     else if (event.text) currentPrompt = event.text;
   });
 
+  // FOV-3468: the leaf before this run persists anything (see retainDocumentId)
+  pi.on("agent_start", async (_event, ctx) => {
+    runStartLeaf = ctx.sessionManager?.getLeafId?.() ?? null;
+  });
+
   pi.on("session_start", async (_event, ctx) => {
     sessionCwd = ctx.cwd || process.cwd();
+    runStartLeaf = undefined;
+    lastRetainedLeaf = undefined;
     recallDone = false;
     recallAttempts = 0;
     hookStats.sessionStart = { firedAt: new Date().toISOString(), result: "ok" };
@@ -1087,6 +1120,16 @@ export default function hindsightExtension(pi: ExtensionAPI) {
       transcript = transcript.slice(0, 50000) + "\n...[TRUNCATED]";
     }
 
+    const leafId = ctx.sessionManager?.getLeafId?.() ?? null;
+    const doc = retainDocumentId(sessionId, leafId, runStartLeaf, lastRetainedLeaf);
+    if (doc.skip) {
+      log(`agent_end: ${doc.skip}, run persisted nothing, skipping retain`);
+      return;
+    }
+    if (doc.fallback) log("agent_end: no leaf id, fallback document id");
+    const documentId = doc.id!;
+    if (leafId) lastRetainedLeaf = leafId;
+
     const banks = getRetainBanks(config, lastUserPrompt);
 
     // Count this attempt (before the retain APIs)
@@ -1106,8 +1149,7 @@ export default function hindsightExtension(pi: ExtensionAPI) {
             body: JSON.stringify({
               items: [{
                 content: transcript,
-                document_id: `session-${sessionId}`,
-                update_mode: "append",
+                document_id: documentId,
                 context: `pi coding session: ${lastUserPrompt.slice(0, 100)}`,
                 timestamp: new Date().toISOString(),
                 ...(extractedTags.length > 0 && { tags: extractedTags })
@@ -1173,8 +1215,7 @@ export default function hindsightExtension(pi: ExtensionAPI) {
             body: JSON.stringify({
               items: [{
                 content: transcript,
-                document_id: `session-${sessionId}`,
-                update_mode: "append",
+                document_id: documentId,
                 context: `pi coding session: ${lastUserPrompt.slice(0, 100)}`,
                 timestamp: new Date().toISOString(),
                 ...(extractedTags.length > 0 && { tags: extractedTags })

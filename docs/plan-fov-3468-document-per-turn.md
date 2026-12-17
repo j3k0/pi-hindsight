@@ -1,6 +1,6 @@
 # Plan: one Hindsight document per turn (FOV-3468)
 
-_2026-12-17, revised the same day after Reviewer's conditions (items 1–4). Plan only; no code in this PR. Base: `lwd/v1.5.0` at `v1.5.0-lwd.9` (the tag every host pins)._
+_2026-12-17, revised the same day after Reviewer's conditions (items 1–4) and SACompliance's Ops conditions (1–3). Code is in the same PR. Base: `lwd/v1.5.0` at `v1.5.0-lwd.9` (the tag every host pins)._
 
 ## Why
 
@@ -29,6 +29,12 @@ document of its own has no stored chunk to re-cut, so that rework goes to ~0.
    Fallback when `getLeafId()` returns nothing: `turn-<piSessionId>-t<Date.now()>` — not
    deterministic, so a repeat would duplicate. Expected never on pi 1.10; it logs
    `agent_end: no leaf id, fallback document id` and the measurement counts `-t` ids.
+   **Leaf reuse guard (Ops condition 2):** a run that persists nothing (abort, early error)
+   leaves `getLeafId()` on the previous run's leaf, and replace would overwrite that run's
+   document. The extension records the leaf at `agent_start` and the last leaf it retained; if
+   the leaf at `agent_end` equals either, it skips the retain and logs
+   `agent_end: leaf <id> did not move, run persisted nothing, skipping retain`. The
+   `agent_start` snapshot also covers a fresh process resuming a session.
    The `session-` prefix is kept off new ids on purpose: old append documents stay recognisable.
 2. **Drop `update_mode: "append"`** in both the async and sync paths (Hindsight default = replace).
 3. Everything else stays: transcript format, 50 KB cap, `context` (first 100 chars of the
@@ -37,11 +43,29 @@ document of its own has no stored chunk to re-cut, so that rework goes to ~0.
    assert the new id and the absence of `update_mode`. Add: (a) two `agent_end` events under one
    user entry with different leaves → two different document ids, each with its own run's
    messages (the retry/continuation case from review item 1); (b) the fallback id when
-   `getLeafId()` is missing, and its log line.
+   `getLeafId()` is missing; (c) leaf unchanged since `agent_start`, or equal to the last
+   retained leaf → skip. Plus one run through a real pi session (harness): two prompts → two
+   distinct `turn-<session>-<8 hex>` ids, no `update_mode`.
+   (`__tests__/retain-document-id.test.ts`.)
 5. README: lines ~56, ~275, ~283 describe append mode; rewrite them to "one document per turn".
 6. **Rebuild `index.js`** (`npm run build`) and commit it with the source — pi loads the
    artifact, not `index.ts` (trap 0 in `pi-hindsight-verification-run-gotchas.md`).
-7. Tag `v1.5.0-lwd.10`, bump the pin in each host's `~/.pi/agent/settings.json`.
+7. Tag `v1.5.0-lwd.10`, bump every install point below.
+
+## Install points (Ops condition 1)
+
+| Install point | Mechanism | Ref today (revert target) | Who |
+|---|---|---|---|
+| devbox3, user `jeko` (all Multica agents here) | `git:` pin in `~/.pi/agent/settings.json`, then `pi update --extensions` | `v1.5.0-lwd.9` = `24ae1ed` (checked 2026-12-17) | DSA |
+| `agent-harness` repo `pi/settings.json` | same pin, copied by `./sync.sh pi`; bump in the same change or a sync downgrades the hosts | `v1.5.0-lwd.9` (`7ce812a`) | DSA, PR |
+| verity | host pin + `pi update --extensions` | `v1.5.0-lwd.9` = `24ae1ed` (2026-11-16, FOV-2756; not reachable from devbox3, VSA confirms before bumping) | VSA |
+| gravity | host pin + `pi update --extensions` | `v1.5.0-lwd.9` = `24ae1ed` (2026-11-16, FOV-2756; GSA confirms before bumping) | GSA |
+| Ema and Verify sandboxes | vendored copy at `/var/lib/multica-sbx/agents/{ema,verify}/home/.pi/agent/packages/pi-hindsight`, from `PI_HINDSIGHT_COMMIT` in `sbx-provision` | `12ff2c2` (`v1.5.0-lwd.5`) | **left out on purpose** |
+
+The sandboxes stay on `lwd.5`: moving them drags in lwd.6–lwd.9 too and goes through the
+sandbox kit, which is its own change (FOV-3470). `agent-ema` is excluded from every number
+below; Verify has no documents in Hindsight. Pin procedure and its traps:
+`/opt/shared/memory/tools/multica/pi-git-package-pin-bump.md`.
 
 ## What happens to the rest
 
@@ -69,13 +93,24 @@ document of its own has no stored chunk to re-cut, so that rework goes to ~0.
 1. Merge, tag `lwd.10`, pin on devbox3 first; one throwaway run from a project dir against a
    scratch bank (traps 0–1): the new document appears under `/documents` with a `turn-` id, and
    `async_operations.result_metadata->'document_events'` shows `facts_removed = 0`.
-2. Pin on the other hosts.
-3. 24h after the last host, same query as FOV-3268/FOV-3432 (sum `facts_removed` / sum
-   `facts_added` over `document_events` for `operation_type='retain'`). **Done when
+   *Done before tagging (2026-12-17):* the built `index.js` (`pi -ne -e index.js`, two
+   prompts in one session, scratch bank `scratch-fov3468`, deleted after) produced
+   `turn-<session>-b10ee93b` and `turn-<session>-84455091`, both `kind=retain`,
+   `facts_removed=0`.
+2. Pin on the other hosts and `agent-harness`.
+3. **Window start (Ops condition 3):** running sessions keep the old extension until they end,
+   so one session can write both `session-*` appends and `turn-*` documents for a while. The 24h
+   window starts at the first full hour after the last pin with zero `kind='append'` events
+   outside `agent-ema` (or 24h after the last pin, whichever comes first; any appends left in
+   the window are reported, see below). Same query as FOV-3268/FOV-3432 (sum `facts_removed` / sum
+   `facts_added` over `document_events` for `operation_type='retain'` and
+   `bank_id <> 'agent-ema'`). **Done when
    re-extraction < 5%** (was 65%). Reported alongside, so a miss can be told from a regression:
-   - events by `kind` (each event carries `kind`, e.g. `append`) and the `facts_removed` on
+   - events by `kind` (`append` for the old path, `retain` for a new document — seen on the
+     scratch run) and the `facts_removed` on
      `turn-%` documents that were replaced — a legitimate repeat, not seam rework;
-   - remaining `append` events on `session-%` documents (a host still on `lwd.9`);
+   - remaining `append` events on `session-%` documents (a session started before its host's
+     pin, or a host still on `lwd.9`), excluding `agent-ema`;
    - count of fallback `-t` ids.
    **Baseline, 15 Dec 10:00Z → 16 Dec 10:00Z** (same window as the 65%): 127 retain events,
    1,512 facts added (11.9 per retain), 987 removed, **4.1 net new facts per retain**, 77 of
