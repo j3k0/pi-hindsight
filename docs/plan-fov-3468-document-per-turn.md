@@ -47,8 +47,8 @@ document of its own has no stored chunk to re-cut, so that rework goes to ~0.
   loses turns if a session dies between batches.
 - **Config flag for append vs per-turn:** no consumer wants append once the rework is gone; one
   code path.
-- **`session:<id>` tag to regroup turns:** tags drive recall scoping; adding one per session risks
-  that filter for no reader. The id prefix already groups them.
+- **`session:<id>` tag to regroup turns:** tags are a Hindsight recall filter and today carry only
+  the user's explicit `#tags`; nobody reads a per-session tag. The id prefix already groups them.
 
 ## Rollout and measurement
 
