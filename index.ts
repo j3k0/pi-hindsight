@@ -1128,6 +1128,8 @@ export default function hindsightExtension(pi: ExtensionAPI) {
     }
     if (doc.fallback) log("agent_end: no leaf id, fallback document id");
     const documentId = doc.id!;
+    // Set before the POST on purpose: a failed retain is not retried on a later
+    // agent_end with the same leaf (same as the old append path, which never retried).
     if (leafId) lastRetainedLeaf = leafId;
 
     const banks = getRetainBanks(config, lastUserPrompt);
