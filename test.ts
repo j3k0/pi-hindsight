@@ -214,6 +214,7 @@ async function simulateRetain(opts: {
   userPrompt: string;
   transcript: string;
   sessionId?: string;
+  leafId?: string;
   fetchImpl: any;
   async_retain?: boolean;
 }): Promise<{ skipped: boolean; reason?: string; calledBanks: string[]; allFailed: boolean; lastRequestBody?: any; async?: boolean; sentMessage?: any }> {
@@ -241,14 +242,14 @@ async function simulateRetain(opts: {
   const calledBanks: string[] = [];
   const bankList = Array.from(banks);
   const sessionId = opts.sessionId ?? "test-session";
+  const leafId = opts.leafId ?? "a1b2c3d4";
   let lastRequestBody: any;
   const results = await Promise.allSettled(
     bankList.map(async (bank) => {
       const body = {
         items: [{
           content: opts.transcript,
-          document_id: `session-${sessionId}`,
-          update_mode: "append",
+          document_id: `turn-${sessionId}-${leafId}`,
           context: `pi coding session: ${prompt.slice(0, 100)}`,
           timestamp: new Date().toISOString(),
         }],
@@ -718,7 +719,7 @@ describe("Recall request shape", () => {
 describe("Retain request shape", () => {
   const config = { api_url: "http://localhost:8888", api_key: "k", global_bank: "global" };
 
-  test("sets document_id to session-{sessionId}", async () => {
+  test("sets document_id to turn-{sessionId}-{leafId} (FOV-3468)", async () => {
     const fetchMock = mockFetchOk();
     const result = await simulateRetain({
       config,
@@ -726,14 +727,15 @@ describe("Retain request shape", () => {
       userPrompt: "refactor the auth module",
       transcript: "user: refactor\nassistant: done",
       sessionId: "abc123",
+      leafId: "deadbeef",
       fetchImpl: fetchMock,
       async_retain: false,
     });
     assert.equal(result.skipped, false);
-    assert.equal(result.lastRequestBody.items[0].document_id, "session-abc123");
+    assert.equal(result.lastRequestBody.items[0].document_id, "turn-abc123-deadbeef");
   });
 
-  test("sets update_mode to append", async () => {
+  test("sends no update_mode (replace, one document per run — FOV-3468)", async () => {
     const fetchMock = mockFetchOk();
     const result = await simulateRetain({
           config,
@@ -743,7 +745,7 @@ describe("Retain request shape", () => {
           fetchImpl: fetchMock,
           async_retain: false,
         });
-    assert.equal(result.lastRequestBody.items[0].update_mode, "append");
+    assert.equal(result.lastRequestBody.items[0].update_mode, undefined);
   });
 
   test("context starts with 'pi coding session:' and includes prompt snippet", async () => {

@@ -53,7 +53,7 @@ That's it. Memory is fully automatic from here: recall before each turn, retain 
 ### Automatic memory lifecycle
 
 - **Auto-recall:** Before each agent turn, relevant memories from your project and global banks are injected into the prompt.
-- **Auto-retain:** After each agent turn, the conversation is appended to a per-session memory document. Only the new delta is processed, no redundant work.
+- **Auto-retain:** After each agent run, its transcript is retained as a document of its own (`turn-<session>-<leaf entry>`). Nothing is re-extracted: appending to one growing session document made Hindsight re-cut and re-extract the last chunk on every turn.
 - **Feedback loop prevention:** Memory blocks are stripped from retained content. No recursive memory bloat.
 - **Noise filtering:** Low-signal tool calls (bash, read, write, edit) are dropped from retained transcripts. Conversation and meaningful tool usage are kept.
 
@@ -270,7 +270,7 @@ This section aims to help you pick the right one. Both are good.
 |---|---|---|
 | Trigger | `agent_end`, async by default | `agent_end` |
 | Write scheduling | Immediate (async fire-and-forget) or sync | `turn`, `async`, `session`, or N-turn batch |
-| Retain modes | Full transcript, append mode | `response`, `step-batch`, `both`, or `off` |
+| Retain modes | Full transcript, one document per run | `response`, `step-batch`, `both`, or `off` |
 | Content retained | User + assistant + non-operational tool calls | User + assistant text (turn summary) |
 | Document strategy | Append-mode with stable `document_id` per session | Per-turn writes, chunked if large |
 | Credential sanitization | No | Yes (strips API keys, tokens, secrets) |
@@ -280,7 +280,7 @@ This section aims to help you pick the right one. Both are good.
 
 - **Write scheduling.** `@walodayeet/hindsight-pi` offers `session` (batch all writes until session end) and numeric batching (flush every N turns). This reduces server load for long sessions. This extension fires immediately after each turn, either async (non-blocking, default) or sync (blocks until confirmed).
 - **Retain content.** This extension retains the full transcript including tool call names and inputs (excluding noisy operational tools like `bash`, `read`, `write`). This gives Hindsight richer context for extraction. `@walodayeet/hindsight-pi` retains a user+assistant text summary, which is lighter but may lose tool-use context.
-- **Append mode.** This extension uses `document_id` + `update_mode: append`, so Hindsight only re-extracts the new delta each turn rather than reprocessing the entire session. `@walodayeet/hindsight-pi` writes each turn as separate retain calls, which is simpler but means each turn is processed independently.
+- **One document per run.** Until v1.5.0-lwd.9 this extension appended every turn to one `session-<id>` document (`update_mode: append`). Hindsight re-cuts the last stored chunk on each append, so ~65% of extracted facts were re-extractions (Hindsight 1.3.2, FOV-3468). Each run now gets its own document, keyed on the session leaf entry, so no turn is processed twice.
 - **Credential sanitization.** `@walodayeet/hindsight-pi` strips API keys, bearer tokens, and secrets from retained content before sending to the server. This extension does not, so secrets in conversation may end up in your Hindsight memory. If you work with credentials in chat, this matters.
 - **Session lifecycle.** `@walodayeet/hindsight-pi` hooks into more Pi lifecycle events (shutdown, switch, fork) to flush pending writes. This extension only resets state on `session_compact`. If Pi exits abruptly with `session`-mode batching, `@walodayeet/hindsight-pi` is more likely to flush pending writes.
 
@@ -335,7 +335,7 @@ This extension uses raw `fetch` calls against the Hindsight REST API, no SDK dep
 - You want a single-file, low-overhead setup with minimal config.
 - Per-project opt-out matters: disable memory for specific projects or your home directory via config or `/hindsight settings`.
 - Per-prompt memory controls matter: `#nomem` to skip, `#global` to route, `#tags` to annotate.
-- You prefer full transcript retention with append-mode documents over turn summaries.
+- You prefer full transcript retention over turn summaries.
 - You want `hindsight_reflect` for server-side memory synthesis.
 - You want documented performance benchmarks and Supabase index guidance.
 - You prefer zero extra dependencies beyond Pi itself.
