@@ -1,6 +1,6 @@
 # Plan: one Hindsight document per turn (FOV-3468)
 
-_2026-12-17. Plan only; no code in this PR. Base: `lwd/v1.5.0` at `v1.5.0-lwd.9` (the tag every host pins)._
+_2026-12-17, revised the same day after Reviewer's conditions (items 1–4). Plan only; no code in this PR. Base: `lwd/v1.5.0` at `v1.5.0-lwd.9` (the tag every host pins)._
 
 ## Why
 
@@ -80,8 +80,8 @@ document of its own has no stored chunk to re-cut, so that rework goes to ~0.
    **Baseline, 15 Dec 10:00Z → 16 Dec 10:00Z** (same window as the 65%): 127 retain events,
    1,512 facts added (11.9 per retain), 987 removed, **4.1 net new facts per retain**, 77 of
    127 retains removed something. "Facts per retain" after the change is compared with the
-   4.1 net figure: with no re-cut, added ≈ net, so ~4 per retain is like-for-like and much
-   lower means extraction lost content.
+   4.1 net figure: with no re-cut, added ≈ net, so ~4 per retain is like-for-like; below 3
+   counts as lost content and goes through the quality guard's fail path.
 4. **Quality guard, pass/fail:** sample 10 facts from turns whose prompt is under 80 chars
    (follow-ups). Pass = at least 8 of 10 are understandable on their own (name the subject, not
    "it"/"that"). On fail: first ship `lwd.11` with the previous user prompt's first 100 chars
